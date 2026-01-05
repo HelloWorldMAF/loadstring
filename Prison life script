@@ -1,0 +1,687 @@
+-- Services
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
+local TweenService = game:GetService("TweenService") -- For smooth UI animations
+
+-- Configuration for exploit features
+local GOD_MODE_HEAL_AMOUNT = 1000 -- Amount to heal if health drops (effectively infinite health)
+local FLY_SPEED = 50 -- How fast the player flies
+local UP_DOWN_SPEED_MULTIPLIER = 0.75 -- Adjust vertical speed for Space/Shift
+local FLING_FORCE = Vector3.new(0, 2000, 0) -- The force applied to fling a player
+local ESP_BOX_COLOR = Color3.fromRGB(255, 0, 0) -- Color of the ESP box (red)
+local ESP_BOX_THICKNESS = 0.15 -- Thickness of the ESP box lines
+local SUPER_SPEED_AMOUNT = 75 -- New walkspeed for Super Speed
+local SUPER_JUMP_AMOUNT = 100 -- New jump power for Super Jump
+local AUTO_TELEPORT_HEIGHT_OFFSET = 5 -- How many studs above the highest point to teleport
+
+-- LocalPlayer and Character references (will be set when character loads)
+local LocalPlayer = Players.LocalPlayer
+local Character = nil
+local Humanoid = nil
+local HumanoidRootPart = nil
+local Camera = nil
+
+-- State variables for features
+local isGodMode = false
+local isFlying = false
+local isFlinging = false
+local isESP = false
+local isSuperSpeed = false
+local isSuperJump = false
+local isAutoTeleport = false
+
+-- Connections for active features
+local godModeConnection = nil
+local flyConnection = nil
+local activeBodyVelocity = nil -- For Noclip/Fly
+local flingInputConnection = nil
+local espConnection = nil
+local autoTeleportConnection = nil
+
+-- Store original properties to revert them when a feature is disabled
+local originalWalkSpeed = 16
+local originalJumpPower = 50
+
+-- UI Dragging variables
+local isDragging = false
+local dragStartPos = Vector2.new(0, 0)
+local initialFramePos = UDim2.new(0, 0, 0, 0)
+local dragInputChangedConnection = nil
+local dragInputEndedConnection = nil
+
+-- Create the ScreenGui
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "CoolNewGui"
+ScreenGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+-- Keep the GUI from disappearing on player respawn
+ScreenGui.ResetOnSpawn = false
+
+-- Create the MainFrame
+local MainFrame = Instance.new("Frame")
+MainFrame.Size = UDim2.new(0, 250, 0, 400) -- Adjusted height for more buttons
+MainFrame.Position = UDim2.new(0.5, -125, 0.5, -200) -- Centered on screen, adjusted for new height
+MainFrame.BackgroundColor3 = Color3.fromRGB(35, 35, 35) -- Dark background for a fresh look
+MainFrame.BorderSizePixel = 0 -- No default border for a cleaner look
+MainFrame.ClipsDescendants = true -- Important for rounded corners and containing elements
+MainFrame.Visible = true -- Starts visible
+MainFrame.Active = true -- Important for dragging
+MainFrame.Parent = ScreenGui
+
+-- Add rounded corners to the MainFrame
+local MainFrameCorner = Instance.new("UICorner")
+MainFrameCorner.CornerRadius = UDim.new(0, 10) -- Adjust for desired roundness
+MainFrameCorner.Parent = MainFrame
+
+-- Add a subtle border/stroke to the MainFrame
+local MainFrameStroke = Instance.new("UIStroke")
+MainFrameStroke.Color = Color3.fromRGB(50, 50, 50) -- A slightly lighter dark grey for the border
+MainFrameStroke.Thickness = 1
+MainFrameStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+MainFrameStroke.Parent = MainFrame
+
+-- Create the TitleBar for dragging and closing
+local TitleBar = Instance.new("Frame")
+TitleBar.Size = UDim2.new(1, 0, 0, 30) -- Full width, fixed height
+TitleBar.Position = UDim2.new(0, 0, 0, 0)
+TitleBar.BackgroundColor3 = Color3.fromRGB(45, 45, 45) -- Slightly lighter than main frame
+TitleBar.BorderSizePixel = 0
+TitleBar.Active = true -- Important for dragging
+TitleBar.Parent = MainFrame
+
+-- Add rounded corners to the TitleBar (will clip with MainFrame's corners)
+local TitleBarCorner = Instance.new("UICorner")
+TitleBarCorner.CornerRadius = UDim.new(0, 10)
+TitleBarCorner.Parent = TitleBar
+
+-- Create the TitleLabel
+local TitleLabel = Instance.new("TextLabel")
+TitleLabel.Size = UDim2.new(1, -30, 1, 0) -- Takes most of the title bar, leaves space for close button
+TitleLabel.Position = UDim2.new(0, 0, 0, 0)
+TitleLabel.Text = "Prison Life Exploits" -- Updated title
+TitleLabel.Font = Enum.Font.SourceSansSemibold
+TitleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+TitleLabel.TextSize = 18
+TitleLabel.BackgroundTransparency = 1
+TitleLabel.Parent = TitleBar
+
+-- Create the Close Button
+local CloseButton = Instance.new("TextButton")
+CloseButton.Size = UDim2.new(0, 30, 1, 0) -- Square button on the right
+CloseButton.Position = UDim2.new(1, -30, 0, 0)
+CloseButton.Text = "X"
+CloseButton.Font = Enum.Font.SourceSansBold
+CloseButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+CloseButton.TextSize = 18
+CloseButton.BackgroundColor3 = Color3.fromRGB(90, 30, 30) -- Reddish color for close
+CloseButton.BorderSizePixel = 0
+CloseButton.Parent = TitleBar
+
+-- Add rounded corners to the CloseButton
+local CloseButtonCorner = Instance.new("UICorner")
+CloseButtonCorner.CornerRadius = UDim.new(0, 6)
+CloseButtonCorner.Parent = CloseButton
+
+-- Set up UIListLayout for automatic button arrangement below the title bar
+local UIListLayout = Instance.new("UIListLayout")
+UIListLayout.FillDirection = Enum.FillDirection.Vertical
+UIListLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+UIListLayout.VerticalAlignment = Enum.VerticalAlignment.Top
+UIListLayout.SortOrder = Enum.SortOrder.LayoutOrder
+UIListLayout.Padding = UDim.new(0, 8) -- Spacing between buttons
+UIListLayout.Parent = MainFrame
+
+-- Add padding for the content below the title bar
+local UIPadding = Instance.new("UIPadding")
+UIPadding.PaddingTop = UDim.new(0, 35) -- Pushes content down to clear title bar
+UIPadding.PaddingBottom = UDim.new(0, 5)
+UIPadding.PaddingLeft = UDim.new(0, 8)
+UIPadding.PaddingRight = UDim.new(0, 8)
+UIPadding.Parent = MainFrame
+
+-- Function to create a generic feature button
+local function createFeatureButton(text, layoutOrder)
+    local button = Instance.new("TextButton")
+    button.Size = UDim2.new(1, 0, 0, 40) -- Full width, fixed height
+    button.Text = text
+    button.Font = Enum.Font.SourceSansBold
+    button.TextColor3 = Color3.fromRGB(255, 255, 255)
+    button.TextSize = 16
+    button.BackgroundColor3 = Color3.fromRGB(55, 55, 55) -- Default inactive color
+    button.BorderSizePixel = 0
+    button.LayoutOrder = layoutOrder -- For UIListLayout ordering
+    button.Parent = MainFrame
+
+    -- Add rounded corners to the button
+    local buttonCorner = Instance.new("UICorner")
+    buttonCorner.CornerRadius = UDim.new(0, 6)
+    buttonCorner.Parent = button
+
+    -- Add subtle hover effect
+    local originalColor = button.BackgroundColor3
+    button.MouseEnter:Connect(function()
+        if button.BackgroundColor3 == originalColor then -- Only apply hover if not active
+            button.BackgroundColor3 = Color3.fromRGB(70, 70, 70)
+        end
+    end)
+    button.MouseLeave:Connect(function()
+        if button.BackgroundColor3 == Color3.fromRGB(70, 70, 70) then -- Only revert hover if not active
+            button.BackgroundColor3 = originalColor
+        end
+    end)
+
+    return button
+end
+
+-- Create all feature buttons
+local GodModeButton = createFeatureButton("God Mode", 1)
+local FlyButton = createFeatureButton("Fly (Noclip)", 2)
+local AutoTeleportButton = createFeatureButton("Auto Teleport", 3)
+local FlingButton = createFeatureButton("Fling", 4)
+local ESPButton = createFeatureButton("ESP", 5)
+local SuperSpeedButton = createFeatureButton("Super Speed", 6)
+local SuperJumpButton = createFeatureButton("Super Jump", 7)
+
+-- Function to set up player and character references
+local function setupPlayerReferences()
+    Character = LocalPlayer.Character
+    if not Character then
+        Character = LocalPlayer.CharacterAdded:Wait()
+    end
+    Humanoid = Character:WaitForChild("Humanoid")
+    HumanoidRootPart = Character:WaitForChild("HumanoidRootPart")
+    Camera = Workspace.CurrentCamera
+    
+    -- Store original stats on setup
+    originalWalkSpeed = Humanoid.WalkSpeed
+    originalJumpPower = Humanoid.JumpPower
+end
+
+-- Function to handle God Mode (infinite health)
+local function toggleGodMode()
+    isGodMode = not isGodMode
+    GodModeButton.Text = isGodMode and "God Mode: ON" or "God Mode"
+    GodModeButton.BackgroundColor3 = isGodMode and Color3.fromRGB(50, 150, 50) or Color3.fromRGB(55, 55, 55)
+
+    setupPlayerReferences()
+
+    if not Humanoid then
+        warn("Humanoid not found. Cannot toggle God Mode.")
+        isGodMode = false
+        GodModeButton.Text = "God Mode"
+        GodModeButton.BackgroundColor3 = Color3.fromRGB(55, 55, 55)
+        return
+    end
+
+    if isGodMode then
+        Humanoid.MaxHealth = GOD_MODE_HEAL_AMOUNT
+        Humanoid.Health = GOD_MODE_HEAL_AMOUNT
+        
+        godModeConnection = Humanoid.HealthChanged:Connect(function(health)
+            if health < Humanoid.MaxHealth then
+                Humanoid.Health = Humanoid.MaxHealth
+            end
+        end)
+    else
+        if godModeConnection then
+            godModeConnection:Disconnect()
+            godModeConnection = nil
+        end
+        Humanoid.MaxHealth = 100
+        Humanoid.Health = 100
+    end
+end
+
+-- Function to handle flying movement, called every frame
+local function updateFlyMovement()
+    if not isFlying or not HumanoidRootPart or not Camera or not activeBodyVelocity then return end
+
+    local moveVector = Vector3.new(0, 0, 0)
+    local cameraLookVector = Camera.CFrame.LookVector
+    local cameraRightVector = Camera.CFrame.RightVector
+
+    local forwardVector = Vector3.new(cameraLookVector.X, 0, cameraLookVector.Z).Unit
+    local rightVector = Vector3.new(cameraRightVector.X, 0, cameraRightVector.Z).Unit
+
+    if UserInputService:IsKeyDown(Enum.KeyCode.W) then
+        moveVector = moveVector + forwardVector
+    end
+    if UserInputService:IsKeyDown(Enum.KeyCode.S) then
+        moveVector = moveVector - forwardVector
+    end
+    if UserInputService:IsKeyDown(Enum.KeyCode.A) then
+        moveVector = moveVector - rightVector
+    end
+    if UserInputService:IsKeyDown(Enum.KeyCode.D) then
+        moveVector = moveVector + rightVector
+    end
+    if UserInputService:IsKeyDown(Enum.KeyCode.Space) then
+        moveVector = moveVector + Vector3.new(0, 1, 0) * UP_DOWN_SPEED_MULTIPLIER
+    end
+    if UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) then
+        moveVector = moveVector - Vector3.new(0, 1, 0) * UP_DOWN_SPEED_MULTIPLIER
+    end
+
+    if moveVector.X ~= 0 or moveVector.Z ~= 0 then
+        local horizontalMove = Vector3.new(moveVector.X, 0, moveVector.Z).Unit
+        moveVector = Vector3.new(horizontalMove.X, moveVector.Y, horizontalMove.Z)
+    end
+
+    activeBodyVelocity.Velocity = moveVector * FLY_SPEED
+end
+
+-- Function to toggle fly mode on and off
+local function toggleFly()
+    isFlying = not isFlying
+    FlyButton.Text = isFlying and "Fly (Noclip): ON" or "Fly (Noclip)"
+    FlyButton.BackgroundColor3 = isFlying and Color3.fromRGB(50, 150, 50) or Color3.fromRGB(55, 55, 55)
+
+    setupPlayerReferences()
+
+    if not Humanoid or not HumanoidRootPart then
+        warn("Could not find Humanoid or HumanoidRootPart. Cannot fly.")
+        isFlying = false
+        FlyButton.Text = "Fly (Noclip)"
+        FlyButton.BackgroundColor3 = Color3.fromRGB(55, 55, 55)
+        return
+    end
+
+    if isFlying then
+        Humanoid.PlatformStand = true
+        HumanoidRootPart.CanCollide = false
+
+        if not activeBodyVelocity or not activeBodyVelocity.Parent then
+            activeBodyVelocity = Instance.new("BodyVelocity")
+            activeBodyVelocity.Name = "FlyBodyVelocity"
+            activeBodyVelocity.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+            activeBodyVelocity.Parent = HumanoidRootPart
+        end
+        activeBodyVelocity.Velocity = Vector3.new(0, 0, 0)
+
+        flyConnection = RunService.RenderStepped:Connect(updateFlyMovement)
+
+    else
+        if flyConnection then
+            flyConnection:Disconnect()
+            flyConnection = nil
+        end
+
+        if activeBodyVelocity and activeBodyVelocity.Parent then
+            activeBodyVelocity:Destroy()
+            activeBodyVelocity = nil
+        end
+
+        if Humanoid then
+            Humanoid.PlatformStand = false
+        end
+        if HumanoidRootPart then
+            HumanoidRootPart.CanCollide = true
+        end
+    end
+end
+
+-- Function to find the highest point in the workspace
+local function findHighestPoint()
+    local highestY = -math.huge
+    local highestPosition = Vector3.new(0, 0, 0)
+
+    for _, part in ipairs(Workspace:GetDescendants()) do
+        if part:IsA("BasePart") and part.CanCollide and part.Transparency < 1 and not part:IsA("ForceField") then
+            if Character and (part.Parent == Character or part:IsDescendantOf(Character)) then
+                continue
+            end
+            
+            if part.Position.Y > highestY then
+                highestY = part.Position.Y
+                highestPosition = part.Position
+            end
+        end
+    end
+    return highestPosition
+end
+
+-- Function to perform auto teleportation
+local function autoTeleportLoop()
+    if isAutoTeleport and HumanoidRootPart then
+        local targetPosition = findHighestPoint()
+        if targetPosition ~= Vector3.new(0, 0, 0) then
+            HumanoidRootPart.CFrame = CFrame.new(targetPosition.X, targetPosition.Y + AUTO_TELEPORT_HEIGHT_OFFSET, targetPosition.Z)
+        end
+    end
+end
+
+-- Function to toggle auto teleport mode
+local function toggleAutoTeleport()
+    isAutoTeleport = not isAutoTeleport
+    AutoTeleportButton.Text = isAutoTeleport and "Auto Teleport: ON" or "Auto Teleport"
+    AutoTeleportButton.BackgroundColor3 = isAutoTeleport and Color3.fromRGB(50, 150, 50) or Color3.fromRGB(55, 55, 55)
+
+    setupPlayerReferences()
+
+    if not HumanoidRootPart then
+        warn("HumanoidRootPart not found. Cannot toggle Auto Teleport.")
+        isAutoTeleport = false
+        AutoTeleportButton.Text = "Auto Teleport"
+        AutoTeleportButton.BackgroundColor3 = Color3.fromRGB(55, 55, 55)
+        return
+    end
+
+    if isAutoTeleport then
+        autoTeleportConnection = RunService.Heartbeat:Connect(autoTeleportLoop)
+    else
+        if autoTeleportConnection then
+            autoTeleportConnection:Disconnect()
+            autoTeleportConnection = nil
+        end
+    end
+end
+
+-- Function to handle flinging other players
+local function handleFlingInput(input, gameProcessedEvent)
+    if not isFlinging or input.UserInputType ~= Enum.UserInputType.MouseButton1 or gameProcessedEvent then return end
+
+    local mouseRay = Camera:ScreenPointToRay(input.Position.X, input.Position.Y)
+    local raycastParams = RaycastParams.new()
+    raycastParams.FilterType = Enum.RaycastFilterType.Exclude
+    raycastParams.FilterDescendantsInstances = {Character}
+
+    local raycastResult = Workspace:Raycast(mouseRay.Origin, mouseRay.Direction * 1000, raycastParams)
+
+    if raycastResult then
+        local hitPart = raycastResult.Instance
+        local hitCharacter = hitPart:FindFirstAncestorOfClass("Model")
+        
+        if hitCharacter and hitCharacter:FindFirstChildOfClass("Humanoid") then
+            local targetPlayer = Players:GetPlayerFromCharacter(hitCharacter)
+            if targetPlayer and targetPlayer ~= LocalPlayer then
+                local targetHumanoidRootPart = hitCharacter:FindFirstChild("HumanoidRootPart")
+                if targetHumanoidRootPart then
+                    local flingForce = Instance.new("BodyVelocity")
+                    flingForce.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+                    flingForce.Velocity = FLING_FORCE
+                    flingForce.Parent = targetHumanoidRootPart
+                    
+                    game:GetService("Debris"):AddItem(flingForce, 0.5)
+                end
+            end
+        end
+    end
+end
+
+-- Toggle flinging mode
+local function toggleFling()
+    isFlinging = not isFlinging
+    FlingButton.Text = isFlinging and "Fling: ON" or "Fling"
+    FlingButton.BackgroundColor3 = isFlinging and Color3.fromRGB(50, 150, 50) or Color3.fromRGB(55, 55, 55)
+
+    if isFlinging then
+        flingInputConnection = UserInputService.InputBegan:Connect(handleFlingInput)
+    else
+        if flingInputConnection then
+            flingInputConnection:Disconnect()
+            flingInputConnection = nil
+        end
+    end
+end
+
+local playerEspAdornments = {} -- Stores BoxHandleAdornment instances keyed by Player.UserId
+
+-- Function to update ESP boxes around players
+local function updateEspLoop()
+    if not isESP then return end
+
+    -- Destroy old adornments for players who left
+    for userId, adornment in pairs(playerEspAdornments) do
+        local player = Players:GetPlayerByUserId(userId)
+        if not player or not player.Character or not player.Character:FindFirstChild("HumanoidRootPart") then
+            adornment:Destroy()
+            playerEspAdornments[userId] = nil
+        end
+    end
+
+    -- Create/update adornments for current players
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and player.Character and player.Character:FindFirstChild("HumanoidRootPart") then
+            local enemyHRP = player.Character.HumanoidRootPart
+            local userId = player.UserId
+            
+            local adornment = playerEspAdornments[userId]
+            if not adornment then
+                adornment = Instance.new("BoxHandleAdornment")
+                adornment.Adornee = enemyHRP
+                adornment.Color3 = ESP_BOX_COLOR
+                adornment.AlwaysOnTop = true
+                adornment.Transparency = 0.5
+                adornment.ZIndex = 10 -- Ensure it's on top of other elements
+                adornment.LineThickness = ESP_BOX_THICKNESS
+                adornment.Parent = Workspace.CurrentCamera -- Parent to camera for proper rendering
+                playerEspAdornments[userId] = adornment
+            end
+
+            -- Update adornment properties (size based on character, CFrame from HRP)
+            adornment.Size = enemyHRP.Size + Vector3.new(0.5, 0.5, 0.5) -- Slightly larger box
+            adornment.CFrame = enemyHRP.CFrame
+        elseif playerEspAdornments[player.UserId] then
+            -- Clean up adornment if player no longer valid
+            playerEspAdornments[player.UserId]:Destroy()
+            playerEspAdornments[player.UserId] = nil
+        end
+    end
+end
+
+-- Function to toggle ESP mode
+local function toggleESP()
+    isESP = not isESP
+    ESPButton.Text = isESP and "ESP: ON" or "ESP"
+    ESPButton.BackgroundColor3 = isESP and Color3.fromRGB(50, 150, 50) or Color3.fromRGB(55, 55, 55)
+
+    if isESP then
+        -- Start the ESP update loop
+        espConnection = RunService.RenderStepped:Connect(updateEspLoop)
+    else
+        -- Stop the ESP loop and destroy all existing adornments
+        if espConnection then
+            espConnection:Disconnect()
+            espConnection = nil
+        end
+        for _, adornment in pairs(playerEspAdornments) do
+            adornment:Destroy()
+        end
+        playerEspAdornments = {} -- Clear the table
+    end
+end
+
+-- Function to toggle Super Speed
+local function toggleSuperSpeed()
+    isSuperSpeed = not isSuperSpeed
+    SuperSpeedButton.Text = isSuperSpeed and "Super Speed: ON" or "Super Speed"
+    SuperSpeedButton.BackgroundColor3 = isSuperSpeed and Color3.fromRGB(50, 150, 50) or Color3.fromRGB(55, 55, 55)
+
+    setupPlayerReferences()
+
+    if not Humanoid then
+        warn("Humanoid not found. Cannot toggle Super Speed.")
+        isSuperSpeed = false
+        SuperSpeedButton.Text = "Super Speed"
+        SuperSpeedButton.BackgroundColor3 = Color3.fromRGB(55, 55, 55)
+        return
+    end
+
+    if isSuperSpeed then
+        Humanoid.WalkSpeed = SUPER_SPEED_AMOUNT
+    else
+        Humanoid.WalkSpeed = originalWalkSpeed
+    end
+end
+
+-- Function to toggle Super Jump
+local function toggleSuperJump()
+    isSuperJump = not isSuperJump
+    SuperJumpButton.Text = isSuperJump and "Super Jump: ON" or "Super Jump"
+    SuperJumpButton.BackgroundColor3 = isSuperJump and Color3.fromRGB(50, 150, 50) or Color3.fromRGB(55, 55, 55)
+
+    setupPlayerReferences()
+
+    if not Humanoid then
+        warn("Humanoid not found. Cannot toggle Super Jump.")
+        isSuperJump = false
+        SuperJumpButton.Text = "Super Jump"
+        SuperJumpButton.BackgroundColor3 = Color3.fromRGB(55, 55, 55)
+        return
+    end
+
+    if isSuperJump then
+        Humanoid.JumpPower = SUPER_JUMP_AMOUNT
+    else
+        Humanoid.JumpPower = originalJumpPower
+    end
+end
+
+-- UI Dragging Functions
+local function onDragInputChanged(input, gameProcessedEvent)
+    if isDragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+        local delta = input.Position - dragStartPos
+        MainFrame.Position = UDim2.new(initialFramePos.X.Scale, initialFramePos.X.Offset + delta.X,
+                                       initialFramePos.Y.Scale, initialFramePos.Y.Offset + delta.Y)
+    end
+end
+
+local function onDragInputEnded(input, gameProcessedEvent)
+    if isDragging and input.UserInputType == Enum.UserInputType.MouseButton1 then
+        isDragging = false
+        if dragInputChangedConnection then dragInputChangedConnection:Disconnect() end
+        if dragInputEndedConnection then dragInputEndedConnection:Disconnect() end
+    end
+end
+
+-- Handle input on the TitleBar for dragging
+local function onTitleBarInputBegan(input, gameProcessedEvent)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 and not gameProcessedEvent then
+        isDragging = true
+        dragStartPos = input.Position
+        initialFramePos = MainFrame.Position
+        
+        dragInputChangedConnection = UserInputService.InputChanged:Connect(onDragInputChanged)
+        dragInputEndedConnection = UserInputService.InputEnded:Connect(onDragInputEnded)
+    end
+end
+
+-- Function to toggle UI visibility with a smooth tween
+local function toggleUIVisibility()
+    local currentVisible = MainFrame.Visible
+    local targetVisible = not currentVisible
+
+    local tweenInfo = TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    
+    local targetBackgroundTransparency = targetVisible and 0 or 1
+    local targetTextTransparency = targetVisible and 0 or 1
+    
+    if targetVisible then
+        MainFrame.Visible = true
+        MainFrame.Active = true
+        TitleBar.Active = true
+    end
+
+    -- Tween the main frame and title bar background transparency
+    TweenService:Create(MainFrame, tweenInfo, {BackgroundTransparency = targetBackgroundTransparency}):Play()
+    TweenService:Create(TitleBar, tweenInfo, {BackgroundTransparency = targetBackgroundTransparency}):Play()
+    
+    -- Tween text and button transparencies
+    TweenService:Create(TitleLabel, tweenInfo, {TextTransparency = targetTextTransparency}):Play()
+    TweenService:Create(CloseButton, tweenInfo, {BackgroundTransparency = targetBackgroundTransparency, TextTransparency = targetTextTransparency}):Play()
+
+    -- Tween all other children's background/text transparency
+    for _, child in ipairs(MainFrame:GetChildren()) do
+        if child:IsA("GuiObject") and child ~= TitleBar then -- Exclude TitleBar as it's handled above
+            if child.Name ~= "UIPadding" and child.Name ~= "UIListLayout" and child.Name ~= "UICorner" and child.Name ~= "UIStroke" then
+                TweenService:Create(child, tweenInfo, {BackgroundTransparency = targetBackgroundTransparency}):Play()
+                if child:IsA("TextLabel") or child:IsA("TextButton") then
+                    TweenService:Create(child, tweenInfo, {TextTransparency = targetTextTransparency}):Play()
+                end
+                -- Also tween any UICorner/UIStroke if they exist directly on children (like buttons)
+                for _, subChild in ipairs(child:GetChildren()) do
+                    if subChild:IsA("UICorner") or subChild:IsA("UIStroke") then
+                        TweenService:Create(subChild, tweenInfo, {Transparency = targetBackgroundTransparency}):Play()
+                    end
+                end
+            end
+        end
+    end
+    
+    -- If fading out, set Visible to false after the tween completes
+    if not targetVisible then
+        task.delay(tweenInfo.Time, function()
+            MainFrame.Visible = false
+            MainFrame.Active = false
+            TitleBar.Active = false
+        end)
+    end
+end
+
+-- Connect UI events
+TitleBar.InputBegan:Connect(onTitleBarInputBegan)
+CloseButton.MouseButton1Click:Connect(toggleUIVisibility)
+
+-- Connect feature button click events
+GodModeButton.MouseButton1Click:Connect(toggleGodMode)
+FlyButton.MouseButton1Click:Connect(toggleFly)
+AutoTeleportButton.MouseButton1Click:Connect(toggleAutoTeleport)
+FlingButton.MouseButton1Click:Connect(toggleFling)
+ESPButton.MouseButton1Click:Connect(toggleESP)
+SuperSpeedButton.MouseButton1Click:Connect(toggleSuperSpeed)
+SuperJumpButton.MouseButton1Click:Connect(toggleSuperJump)
+
+-- Initial setup
+setupPlayerReferences()
+
+-- Handle character respawns
+LocalPlayer.CharacterAdded:Connect(function(newCharacter)
+    Character = newCharacter
+    Humanoid = newCharacter:WaitForChild("Humanoid")
+    HumanoidRootPart = newCharacter:WaitForChild("HumanoidRootPart")
+    Camera = Workspace.CurrentCamera
+    
+    -- Re-apply any active features after respawn
+    -- Restore original values first to avoid stacking issues
+    Humanoid.WalkSpeed = originalWalkSpeed
+    Humanoid.JumpPower = originalJumpPower
+
+    if isGodMode then
+        if godModeConnection then godModeConnection:Disconnect() end
+        Humanoid.MaxHealth = GOD_MODE_HEAL_AMOUNT
+        Humanoid.Health = GOD_MODE_HEAL_AMOUNT
+        godModeConnection = Humanoid.HealthChanged:Connect(function(health)
+            if health < Humanoid.MaxHealth then Humanoid.Health = Humanoid.MaxHealth end
+        end)
+    end
+
+    if isFlying then
+        if flyConnection then flyConnection:Disconnect() end
+        Humanoid.PlatformStand = true
+        HumanoidRootPart.CanCollide = false
+        if activeBodyVelocity and activeBodyVelocity.Parent then activeBodyVelocity:Destroy() end
+        activeBodyVelocity = Instance.new("BodyVelocity")
+        activeBodyVelocity.Name = "FlyBodyVelocity"
+        activeBodyVelocity.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+        activeBodyVelocity.Velocity = Vector3.new(0, 0, 0)
+        activeBodyVelocity.Parent = HumanoidRootPart
+        flyConnection = RunService.RenderStepped:Connect(updateFlyMovement)
+    end
+
+    if isSuperSpeed then
+        Humanoid.WalkSpeed = SUPER_SPEED_AMOUNT
+    end
+
+    if isSuperJump then
+        Humanoid.JumpPower = SUPER_JUMP_AMOUNT
+    end
+
+    if isAutoTeleport then
+        if autoTeleportConnection then autoTeleportConnection:Disconnect() end
+        autoTeleportConnection = RunService.Heartbeat:Connect(autoTeleportLoop)
+    end
+    
+    -- Fling and ESP don't need re-application on character added, as they listen for input or update on RenderStepped.
+    -- ESP will naturally pick up the new character in its loop.
+end)
